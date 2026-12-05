@@ -1,0 +1,39 @@
+"""Runtime configuration. Defaults are tuned for ArduPilot SITL."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass
+class Config:
+    # MAVLink link, e.g. "udp:127.0.0.1:14550" (SITL) or "/dev/serial0,921600" (Pi UART)
+    connection: str = "udp:127.0.0.1:14550"
+    # Companion computers conventionally use MAV_COMP_ID_ONBOARD_COMPUTER (191)
+    source_system: int = 1
+    source_component: int = 191
+    stream_rate_hz: int = 4
+
+    # Failsafe thresholds
+    battery_rtl_percent: int = 25         # RTL at or below this remaining %
+    battery_rtl_voltage: float = 0.0      # RTL below this voltage; 0 disables
+    gps_min_fix: int = 3                  # 3 = 3D fix
+    gps_min_sats: int = 6
+    failsafe_debounce_s: float = 3.0      # condition must hold this long before acting
+
+    # Geofence (relative to home); 0 disables each limit
+    fence_radius_m: float = 0.0
+    fence_max_alt_m: float = 0.0
+
+    # Missions
+    takeoff_alt_m: float = 10.0
+    waypoint_radius_m: float = 2.0
+    waypoint_timeout_s: float = 120.0
+
+    # Logging
+    log_dir: str = "logs"
+    log_rate_hz: float = 2.0
+
+    # Web dashboard (read-only)
+    dashboard_host: str = "0.0.0.0"
+    dashboard_port: int = 8080

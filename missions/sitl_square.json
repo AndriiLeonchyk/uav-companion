@@ -1,0 +1,11 @@
+{
+  "_comment": "40 m square around ArduPilot SITL default home (CMAC, Canberra)",
+  "takeoff_alt": 15,
+  "waypoints": [
+    {"lat": -35.3628222, "lon": 149.1651523},
+    {"lat": -35.3628222, "lon": 149.1655917},
+    {"lat": -35.3631815, "lon": 149.1655917},
+    {"lat": -35.3631815, "lon": 149.1651523, "alt": 20}
+  ],
+  "end": "land"
+}
