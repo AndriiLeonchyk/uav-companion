@@ -53,6 +53,7 @@ def plot(path: str | Path, out: str | Path | None = None) -> Path:
     ax[1, 1].plot(d["lon"], d["lat"])
     ax[1, 1].set(title="Track", xlabel="lon", ylabel="lat")
     ax[1, 1].set_aspect("equal", adjustable="datalim")
+    ax[1, 1].ticklabel_format(useOffset=False, style="plain")  # show real coordinates
 
     # Mark flight mode changes on the time plots
     prev = None

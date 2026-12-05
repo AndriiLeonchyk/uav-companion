@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 
@@ -73,6 +74,19 @@ def create_app(store, heartbeat_timeout: float = 5.0, track_len: int = 2000) -> 
     app = Flask(__name__)
     track: deque[tuple[float, float]] = deque(maxlen=track_len)
 
+    def record() -> None:
+        t = store.snapshot()
+        if t.lat is not None and (not track or track[-1] != (t.lat, t.lon)):
+            track.append((t.lat, t.lon))
+
+    def sampler() -> None:
+        # Record the track even while nobody has the page open
+        while True:
+            record()
+            time.sleep(1.0)
+
+    threading.Thread(target=sampler, name="dashboard-track", daemon=True).start()
+
     @app.get("/")
     def index():
         return PAGE
@@ -81,9 +95,8 @@ def create_app(store, heartbeat_timeout: float = 5.0, track_len: int = 2000) -> 
     def state():
         from .geo import distance_m
 
+        record()
         t = store.snapshot()
-        if t.lat is not None and (not track or track[-1] != (t.lat, t.lon)):
-            track.append((t.lat, t.lon))
         dist = None
         if t.home_lat is not None and t.lat is not None:
             dist = distance_m(t.home_lat, t.home_lon, t.lat, t.lon)
