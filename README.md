@@ -1,5 +1,7 @@
 # UAV Companion Computer
 
+[![tests](https://github.com/AndriiLeonchyk/uav-companion/actions/workflows/tests.yml/badge.svg)](https://github.com/AndriiLeonchyk/uav-companion/actions/workflows/tests.yml)
+
 Companion-computer service for ArduPilot drones, written in Python. It runs on a
 Raspberry Pi next to the flight controller (or on a PC against the SITL simulator)
 and connects over MAVLink.
