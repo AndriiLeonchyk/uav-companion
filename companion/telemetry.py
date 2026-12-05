@@ -102,8 +102,12 @@ class TelemetryStore:
 
     def _on_global_position_int(self, msg, now: float) -> None:
         t = self._t
-        t.lat = msg.lat / 1e7
-        t.lon = msg.lon / 1e7
+        if msg.lat == 0 and msg.lon == 0:
+            # ArduPilot sends 0,0 until it has a position estimate: not a real fix
+            t.lat = t.lon = None
+        else:
+            t.lat = msg.lat / 1e7
+            t.lon = msg.lon / 1e7
         t.alt_msl = msg.alt / 1000.0
         t.alt_rel = msg.relative_alt / 1000.0
         t.heading = None if msg.hdg == 65535 else msg.hdg / 100.0

@@ -32,6 +32,14 @@ def test_global_position_scaling():
     assert t.heading == 90.0
 
 
+def test_zero_position_before_fix_is_unknown():
+    # Found in SITL: before EKF has a position, GLOBAL_POSITION_INT reports 0,0
+    s = TelemetryStore()
+    s.update(msg(mavlink.MAVLink_global_position_int_message(0, 0, 0, 0, 0, 0, 0, 0, 65535)))
+    t = s.snapshot()
+    assert t.lat is None and t.lon is None
+
+
 def test_sys_status_unknown_values_become_none():
     s = TelemetryStore()
     s.update(msg(mavlink.MAVLink_sys_status_message(
