@@ -42,6 +42,7 @@ class Vehicle:
         self._send_lock = threading.Lock()
         self._ack_cond = threading.Condition()
         self._acks: dict[int, int] = {}
+        self._params: dict[str, float] = {}
         self._threads: list[threading.Thread] = []
 
     # --- connection ---------------------------------------------------------
@@ -93,6 +94,10 @@ class Vehicle:
                 with self._ack_cond:
                     self._acks[msg.command] = msg.result
                     self._ack_cond.notify_all()
+            elif msg.get_type() == "PARAM_VALUE":
+                with self._ack_cond:
+                    self._params[msg.param_id] = msg.param_value
+                    self._ack_cond.notify_all()
             self.telemetry.update(msg)
 
     def _heartbeat_loop(self) -> None:
@@ -125,6 +130,30 @@ class Vehicle:
         if result != mavlink.MAV_RESULT_ACCEPTED:
             raise CommandError(f"Command {command} rejected (result={result})")
         return result
+
+    def set_param(self, name: str, value: float, timeout: float = 3.0,
+                  retries: int = 3) -> None:
+        """Set a flight-controller parameter and wait until it echoes the new value."""
+        value = float(value)
+
+        def confirmed() -> bool:
+            got = self._params.get(name)
+            return got is not None and abs(got - value) <= 1e-4 * max(1.0, abs(value))
+
+        for _ in range(retries):
+            with self._ack_cond:
+                self._params.pop(name, None)
+            with self._send_lock:
+                self.master.mav.param_set_send(
+                    self.master.target_system, self.master.target_component,
+                    name.encode(), value, mavlink.MAV_PARAM_TYPE_REAL32,
+                )
+            with self._ack_cond:
+                if self._ack_cond.wait_for(confirmed, timeout=timeout / retries):
+                    log.info("Param %s = %g", name, value)
+                    return
+        got = self._params.get(name)
+        raise CommandError(f"Param {name} not set to {value} (last reply: {got})")
 
     def wait_for(self, predicate: Callable[[Telemetry], bool], timeout: float,
                  what: str, guard: Optional[Callable[[Telemetry], Optional[str]]] = None,

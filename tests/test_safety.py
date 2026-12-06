@@ -68,6 +68,58 @@ def test_fence_radius(cfg):
     assert SafetyMonitor(cfg).fence_breach(inside) is None
 
 
+def test_fence_reacts_faster_than_battery(cfg):
+    # Found in SITL: a 3 s debounce let the copter fly 55 m past a 30 m fence
+    cfg.failsafe_debounce_s, cfg.fence_debounce_s, cfg.fence_radius_m = 3.0, 1.0, 100
+    lat, lon = offset(50.0, 30.0, 120, 0)
+    m = SafetyMonitor(cfg)
+    t = flying(lat=lat, lon=lon)
+    assert m.evaluate(t, 0.0) is None
+    assert m.evaluate(t, 0.5) is None
+    assert "from home" in m.evaluate(t, 1.0)
+
+
+def test_fence_predicts_overshoot_when_flying_out_fast(cfg):
+    # 80 m out, 10 m/s outwards: 80 + 10*1.5 + 100/5 = 115 m > 100 m fence
+    cfg.fence_radius_m = 100
+    lat, lon = offset(50.0, 30.0, 80, 0)
+    m = SafetyMonitor(cfg)
+    reason = m.fence_breach(flying(lat=lat, lon=lon, vn=10.0, ve=0.0))
+    assert reason is not None and "would stop 115 m" in reason
+
+
+def test_fence_ignores_speed_towards_home(cfg):
+    cfg.fence_radius_m = 100
+    lat, lon = offset(50.0, 30.0, 95, 0)
+    assert SafetyMonitor(cfg).fence_breach(flying(lat=lat, lon=lon, vn=-10.0, ve=0.0)) is None
+
+
+def test_fence_slow_drift_inside_is_fine(cfg):
+    cfg.fence_radius_m = 100
+    lat, lon = offset(50.0, 30.0, 80, 0)
+    # 80 + 1*1.5 + 1/5 = 81.7 m
+    assert SafetyMonitor(cfg).fence_breach(flying(lat=lat, lon=lon, vn=1.0, ve=0.0)) is None
+
+
+def test_fence_accounts_for_acceleration(cfg):
+    # Found in SITL: triggering on current speed while the copter was still
+    # accelerating left it 8 m outside the fence
+    cfg.fence_radius_m = 100
+    lat, lon = offset(50.0, 30.0, 70, 0)
+    t = flying(lat=lat, lon=lon, vn=7.0, ve=0.0)
+    m = SafetyMonitor(cfg)
+    assert m.fence_breach(t) is None                # 70 + 10.5 + 9.8 = 90.3 m
+    assert "would stop" in m.fence_breach(t, accel=2.5)  # v_brake 10.75 m/s -> 105.4 m
+
+
+def test_acceleration_estimated_from_velocity_samples(cfg):
+    m = SafetyMonitor(cfg)
+    lat, lon = offset(50.0, 30.0, 20, 0)
+    for i in range(8):
+        m.evaluate(flying(lat=lat, lon=lon, vn=2.0 + 2.5 * i * 0.5, ve=0.0), i * 0.5)
+    assert 2.0 < m._a_out <= 2.5
+
+
 def test_fence_altitude(cfg):
     cfg.fence_max_alt_m = 50
     assert "altitude" in SafetyMonitor(cfg).fence_breach(flying(alt_rel=60))
@@ -122,7 +174,7 @@ def test_run_commands_rtl_once(cfg):
 
 def test_run_falls_back_to_land_when_rtl_rejected(cfg):
     cfg.failsafe_debounce_s = 0.0
-    v = FakeVehicle(flying(gps_fix=0), rtl_fails=True)
+    v = FakeVehicle(flying(battery_remaining=5), rtl_fails=True)
     m = SafetyMonitor(cfg)
     assert _run_until(m, v, lambda: "LAND" in v.commands)
     assert v.commands == ["RTL", "LAND"]
@@ -134,3 +186,20 @@ def test_run_does_not_override_land_mode(cfg):
     m = SafetyMonitor(cfg)
     assert _run_until(m, v, v.failsafe.is_set)
     assert v.commands == []
+
+
+def test_run_lands_directly_without_gps_fix(cfg):
+    # Found in SITL: FC accepted RTL on a stale estimate after GPS loss
+    cfg.failsafe_debounce_s = 0.0
+    v = FakeVehicle(flying(gps_fix=1, gps_sats=3))
+    m = SafetyMonitor(cfg)
+    assert _run_until(m, v, lambda: v.commands)
+    assert v.commands == ["LAND"]
+
+
+def test_run_weak_gps_with_fix_still_returns_home(cfg):
+    cfg.failsafe_debounce_s = 0.0
+    v = FakeVehicle(flying(gps_fix=3, gps_sats=4))
+    m = SafetyMonitor(cfg)
+    assert _run_until(m, v, lambda: v.commands)
+    assert v.commands == ["RTL"]

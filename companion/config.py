@@ -20,6 +20,15 @@ class Config:
     gps_min_fix: int = 3                  # 3 = 3D fix
     gps_min_sats: int = 6
     failsafe_debounce_s: float = 3.0      # condition must hold this long before acting
+    # Position is not noisy like battery voltage, and every second of delay is
+    # distance flown outside the fence (SITL test: 3 s at 10 m/s = 55 m overshoot)
+    fence_debounce_s: float = 1.0
+    # Predictive fence: act when the point where the copter would *stop* is outside.
+    # Braking at WPNAV_ACC (ArduCopter default 2.5 m/s^2) after a reaction delay
+    # (debounce + check period + mode switch); the copter may still be accelerating
+    # during that delay, so the measured outward acceleration is taken into account.
+    fence_brake_decel_mss: float = 2.5
+    fence_reaction_s: float = 1.5
 
     # Geofence (relative to home); 0 disables each limit
     fence_radius_m: float = 0.0

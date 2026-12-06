@@ -25,6 +25,8 @@ class Telemetry:
     heading: Optional[float] = None      # deg
     groundspeed: Optional[float] = None  # m/s
     climb: Optional[float] = None        # m/s
+    vn: Optional[float] = None           # m/s, ground velocity north
+    ve: Optional[float] = None           # m/s, ground velocity east
     gps_fix: Optional[int] = None        # GPS_FIX_TYPE (3 = 3D)
     gps_sats: Optional[int] = None
     battery_voltage: Optional[float] = None  # V
@@ -111,6 +113,8 @@ class TelemetryStore:
         t.alt_msl = msg.alt / 1000.0
         t.alt_rel = msg.relative_alt / 1000.0
         t.heading = None if msg.hdg == 65535 else msg.hdg / 100.0
+        t.vn = msg.vx / 100.0  # cm/s -> m/s
+        t.ve = msg.vy / 100.0
 
     def _on_gps_raw_int(self, msg, now: float) -> None:
         self._t.gps_fix = msg.fix_type
