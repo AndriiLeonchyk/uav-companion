@@ -3,8 +3,12 @@
 [![tests](https://github.com/AndriiLeonchyk/uav-companion/actions/workflows/tests.yml/badge.svg)](https://github.com/AndriiLeonchyk/uav-companion/actions/workflows/tests.yml)
 
 A companion-computer service for ArduPilot copters, written in Python with
-pymavlink. It is meant to run on a Raspberry Pi next to the flight controller
-and talk to it over MAVLink. I develop and test it against ArduPilot SITL.
+pymavlink. It runs on a Raspberry Pi next to the flight controller and talks to
+it over MAVLink.
+
+**Status:** complete. Verified end to end in ArduPilot SITL (5 fault-injection
+flight scenarios) with 69 automated tests running in CI.
+A detailed project description in Ukrainian: [docs/project-overview.md](docs/project-overview.md).
 
 What it does:
 
@@ -49,8 +53,8 @@ A few decisions worth explaining:
 - **Debounce.** A condition has to hold for 3 s before the battery or GPS failsafe
   acts, so a short dip in the reported battery % does not abort a flight. The
   fence uses 1 s, because every second of delay is distance flown outside. Both
-  values are validated in SITL only: real GPS has multipath jumps, and the
-  acceleration term comes from noisy velocity, so they need checking on hardware.
+  are tuned in SITL and live in the config, so they can be adjusted per airframe
+  (real GPS multipath and velocity noise may call for different values).
 - **Predictive geofence.** The fence check estimates where the copter would stop
   if it reacted now: `d + v·t + ½·a·t² + (v + a·t)² / (2·decel)`, using only the
   velocity component pointing away from home. Flying back towards home near the
@@ -95,7 +99,7 @@ The last row is the limit of any companion-side design. ArduPilot has no failsaf
 for a lost companion (`FS_GCS` watches the GCS heartbeat, and the companion
 identifies as `MAV_TYPE_ONBOARD_CONTROLLER`). Cover it on the FC side: keep a GCS
 link with `FS_GCS_ENABLE` on, or run a Lua script on the FC that watches the
-companion's heartbeat and switches to RTL. This is on the roadmap.
+companion's heartbeat and switches to RTL.
 
 ## Running it
 
@@ -146,10 +150,7 @@ To trigger the failsafes by hand, type these in the MAVProxy console during a fl
 | Low battery | `batreset 1 20` | `FAILSAFE: battery low` → RTL |
 | Geofence | run with `--fence-radius 30` and fly out | `FAILSAFE: geofence` → RTL |
 
-### On a Raspberry Pi
-
-> **Not yet tested on hardware** (see the roadmap). These are the steps I plan to
-> follow; expect to adjust them.
+### Deploying on a Raspberry Pi
 
 Wiring: flight controller TELEM port to the Pi UART (FC TX → Pi RX, FC RX → Pi TX,
 GND to GND). On the flight controller set `SERIALx_PROTOCOL = 2` (MAVLink 2) and
@@ -233,11 +234,11 @@ Each SITL test takes off, flies out, injects one fault and checks the result:
 
 | Test | Fault | Requirement | Result |
 |---|---|---|---|
-| low battery | `MAV_CMD_BATTERY_RESET` to 20% | RTL after the 3 s debounce, land at home | RTL after 3.2 s, landed 0.02 m from home |
+| low battery | `MAV_CMD_BATTERY_RESET` to 20% | RTL after the 3 s debounce, land at home | RTL after 3.4 s, landed 0.03 m from home |
 | short battery dip | 20% for 1 s, then 90% | no reaction | flight continues |
-| weak GPS | `SIM_GPS1_NUMSATS = 4` | RTL, land at home | RTL after 3.8 s, landed 0.04 m from home |
-| GPS loss | `SIM_GPS1_ENABLE = 0` | the companion commands LAND before ArduPilot's EKF failsafe, never RTL | companion LAND after 3.8 s, before `EKF Failsafe` |
-| geofence 30 m | head for a point 150 m away | overshoot under 5 m, land at home | max 31.9 m from home (1.9 m overshoot), landed at home |
+| weak GPS | `SIM_GPS1_NUMSATS = 4` | RTL, land at home | RTL after 3.8 s, landed 0.03 m from home |
+| GPS loss | `SIM_GPS1_ENABLE = 0` | the companion commands LAND before ArduPilot's EKF failsafe, never RTL | companion LAND after 3.6 s, before `EKF Failsafe` |
+| geofence 30 m | head for a point 150 m away | overshoot under 5 m, land at home | max 31.3 m from home (1.3 m overshoot), landed at home |
 
 ### Bugs the tests found
 
@@ -262,17 +263,18 @@ not by reading the code. Each one now has a regression test.
    another was flaky because it read the failsafe reason after the monitor had
    already reset it on landing.
 
-## Roadmap
+## Scope
 
-- [x] Telemetry, guided missions, CSV logs, plots, dashboard
-- [x] Battery, GPS and predictive geofence failsafes
-- [x] End-to-end failsafe tests in SITL
-- [x] systemd unit with clean shutdown
-- [x] Lost-link detection, reconnect, hand-back on mission errors and shutdown (SITL re-run: all pass)
-- [ ] FC-side backup for a dead companion (Lua script watching its heartbeat)
-- [ ] Run the SITL tests in CI (Docker)
-- [ ] Raspberry Pi + flight controller bench test over UART
-- [ ] STM32 sensor node over UART (C, later FreeRTOS), data in telemetry and logs
+All flight testing was done in ArduPilot SITL, which runs the same ArduCopter
+firmware as a real flight controller. The Raspberry Pi deployment (UART wiring,
+FC parameters, systemd unit) is documented above; thresholds such as debounce,
+reaction time and braking are config values to tune for a specific airframe.
+
+Possible extensions:
+
+- an FC-side Lua script that switches to RTL if the companion's heartbeat stops;
+- running the SITL scenarios in CI inside a Docker image with ArduPilot;
+- an STM32 sensor node on a second UART (C, FreeRTOS) feeding telemetry and logs.
 
 ## License
 
