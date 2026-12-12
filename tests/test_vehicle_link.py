@@ -26,12 +26,14 @@ def free_port():
 
 
 class FakeCopter(threading.Thread):
-    def __init__(self, port, refuse_arm=False, read_only_params=()):
+    def __init__(self, port, refuse_arm=False, read_only_params=(), flying=False):
         super().__init__(daemon=True)
         self.link = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=1,
                                                source_component=1)
-        self.mode = COPTER_MODES["STABILIZE"]
-        self.armed = False
+        # flying=True: already armed in GUIDED with a healthy GPS and battery
+        self.mode = COPTER_MODES["GUIDED" if flying else "STABILIZE"]
+        self.armed = flying
+        self.flying = flying
         self.refuse_arm = refuse_arm
         self.params = {"SIM_GPS1_NUMSATS": 10.0}
         self.read_only_params = set(read_only_params)
@@ -43,6 +45,11 @@ class FakeCopter(threading.Thread):
             base |= mavlink.MAV_MODE_FLAG_SAFETY_ARMED
         self.link.mav.heartbeat_send(mavlink.MAV_TYPE_QUADROTOR, mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
                                      base, self.mode, mavlink.MAV_STATE_ACTIVE)
+        if self.flying:
+            self.link.mav.gps_raw_int_send(0, 3, 500_000_000, 300_000_000, 0, 0, 0, 0, 0, 12)
+            self.link.mav.global_position_int_send(0, 500_000_000, 300_000_000, 0, 10_000,
+                                                   0, 0, 0, 0)
+            self.link.mav.sys_status_send(0, 0, 0, 0, 12_400, 500, 80, 0, 0, 0, 0, 0, 0)
 
     def run(self):
         last = 0
@@ -129,3 +136,73 @@ def test_set_param_not_applied_raises(link):
     v, _ = link(read_only_params={"SIM_GPS1_NUMSATS"})
     with pytest.raises(CommandError, match="not set"):
         v.set_param("SIM_GPS1_NUMSATS", 4, timeout=0.6)
+
+
+def test_reader_reopens_link_after_repeated_errors(monkeypatch):
+    from unittest import mock
+    cfg = Config(reconnect_after_errors=3)
+    v = Vehicle(cfg)
+    broken = mock.MagicMock()
+    broken.recv_match.side_effect = OSError("device disconnected")
+    fresh = mock.MagicMock()
+    fresh.recv_match.return_value = None
+    v.master = broken
+    monkeypatch.setattr(v, "_open", lambda: fresh)
+    v._start(v._reader_loop, "reader")
+    try:
+        deadline = time.monotonic() + 3
+        while not any("reopened" in e.text for e in v.telemetry.events()):
+            assert time.monotonic() < deadline, "did not reconnect"
+            time.sleep(0.05)
+    finally:
+        v._stop.set()
+    broken.close.assert_called_once()
+    assert fresh.mav.command_long_send.called  # streams and home re-requested
+    assert any("reconnecting" in e.text for e in v.telemetry.events())
+
+
+def test_ack_from_another_component_is_ignored():
+    v = Vehicle(Config())
+    ack = mavlink.MAVLink_command_ack_message(mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                                              mavlink.MAV_RESULT_ACCEPTED)
+    ack._header.srcSystem, ack._header.srcComponent = 1, 154  # gimbal
+    v._handle(ack)
+    assert v._acks == {}
+    ack._header.srcComponent = 1
+    v._handle(ack)
+    assert v._acks == {mavlink.MAV_CMD_COMPONENT_ARM_DISARM: mavlink.MAV_RESULT_ACCEPTED}
+
+
+def test_connect_skips_gcs_heartbeat():
+    # MAVProxy/GCS heartbeats arrive on the same link; only the FC's ids may be used
+    port = free_port()
+    v = Vehicle(Config(connection=f"udpin:127.0.0.1:{port}"))
+    gcs = mavutil.mavlink_connection(f"udpout:127.0.0.1:{port}", source_system=255,
+                                     source_component=190)
+    stop = threading.Event()
+
+    def beat():
+        while not stop.is_set():
+            gcs.mav.heartbeat_send(mavlink.MAV_TYPE_GCS, mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+            stop.wait(0.05)
+    threading.Thread(target=beat, daemon=True).start()
+    fc = FakeCopter(port)
+    try:
+        time.sleep(0.2)
+        fc.start()
+        v.connect(timeout=5)
+        assert (v.telemetry.target_system, v.telemetry.target_component) == (1, 1)
+    finally:
+        stop.set()
+        fc.stop.set()
+        v.close()
+
+
+@pytest.mark.parametrize("value, expected", [(250.0, 2.5), (2.5, 2.5), (1.2, 1.2)])
+def test_wpnav_acc_read_in_either_unit(value, expected):
+    # Older ArduCopter reports cm/s^2, newer m/s^2: the fence must brake at m/s^2
+    v = Vehicle(Config(fence_brake_decel_mss=9.9))
+    pv = mavlink.MAVLink_param_value_message(b"WPNAV_ACC", value, mavlink.MAV_PARAM_TYPE_REAL32, 1, 0)
+    pv._header.srcSystem, pv._header.srcComponent = 1, 1
+    v._handle(pv)
+    assert v.cfg.fence_brake_decel_mss == pytest.approx(expected)

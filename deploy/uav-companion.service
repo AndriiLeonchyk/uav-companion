@@ -17,11 +17,17 @@ Type=simple
 User=pi
 Group=dialout
 WorkingDirectory=/home/pi/uav-companion
+# --battery-rtl-voltage: set for your pack (here 4S at 3.5 V/cell). Without a
+# current sensor the FC reports no battery %, and this is the only battery failsafe.
+# The dashboard binds to 127.0.0.1; add --host 0.0.0.0 only on a trusted network.
 ExecStart=/home/pi/uav-companion/.venv/bin/python -m companion \
-    --connect /dev/serial0,921600 --fence-radius 150 --fence-alt 60
-# The service handles SIGTERM: stops its threads, closes the flight log and the link
+    --connect /dev/serial0,921600 --fence-radius 150 --fence-alt 60 \
+    --battery-rtl-voltage 14.0
+# On SIGTERM the service hands an armed GUIDED vehicle back with RTL (up to ~10 s
+# if RTL is rejected and it falls back to LAND), then closes the log and the link
 KillSignal=SIGTERM
-TimeoutStopSec=10
+TimeoutStopSec=20
+# Also covers a dead failsafe/link thread: the service then exits with code 1
 Restart=on-failure
 RestartSec=3
 

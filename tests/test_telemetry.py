@@ -85,3 +85,21 @@ def test_snapshot_is_a_copy():
     snap = s.snapshot()
     snap.mode = "HACKED"
     assert s.snapshot().mode is None
+
+
+def test_messages_from_other_components_ignored():
+    # e.g. a gimbal or second autopilot on the same system id must not feed the failsafes
+    s = TelemetryStore(target_system=1, target_component=1)
+    s.update(msg(mavlink.MAVLink_sys_status_message(
+        0, 0, 0, 0, 12_000, 500, 5, 0, 0, 0, 0, 0, 0), comp=154))
+    s.update(heartbeat("RTL", armed=True, comp=154))
+    t = s.snapshot()
+    assert t.battery_remaining is None and t.mode is None
+
+
+def test_arrival_time_recorded_per_message():
+    s = TelemetryStore()
+    s.update(msg(mavlink.MAVLink_gps_raw_int_message(0, 3, 0, 0, 0, 0, 0, 0, 0, 10)), now=5)
+    s.update(msg(mavlink.MAVLink_global_position_int_message(0, 1, 1, 0, 0, 0, 0, 0, 0)), now=7)
+    t = s.snapshot()
+    assert (t.last_gps, t.last_position, t.last_battery) == (5, 7, 0)

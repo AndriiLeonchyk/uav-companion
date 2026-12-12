@@ -7,19 +7,20 @@ from companion.telemetry import Telemetry
 COPTER_MODES = {"STABILIZE": 0, "GUIDED": 4, "RTL": 6, "LAND": 9}
 
 
-def msg(m, src=1):
-    """Give a hand-built MAVLink message a source system id."""
+def msg(m, src=1, comp=1):
+    """Give a hand-built MAVLink message a source system and component id."""
     m._header.srcSystem = src
+    m._header.srcComponent = comp
     return m
 
 
-def heartbeat(mode="GUIDED", armed=False, src=1, mav_type=mavlink.MAV_TYPE_QUADROTOR):
+def heartbeat(mode="GUIDED", armed=False, src=1, mav_type=mavlink.MAV_TYPE_QUADROTOR, comp=1):
     base = mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
     if armed:
         base |= mavlink.MAV_MODE_FLAG_SAFETY_ARMED
     return msg(mavlink.MAVLink_heartbeat_message(
         mav_type, mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA, base,
-        COPTER_MODES[mode], mavlink.MAV_STATE_ACTIVE, 3), src)
+        COPTER_MODES[mode], mavlink.MAV_STATE_ACTIVE, 3), src, comp)
 
 
 def flying(**kw) -> Telemetry:

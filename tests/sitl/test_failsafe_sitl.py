@@ -82,8 +82,9 @@ def test_weak_gps_returns_home(copter, monitor):
 
 
 def test_total_gps_loss_lands(copter, monitor):
-    # Without GPS, RTL is impossible: the vehicle must end up in LAND
-    # (companion fallback or ArduPilot's own EKF failsafe, whichever is first)
+    # Without GPS, RTL is impossible: the companion must command LAND itself,
+    # before ArduPilot's own EKF failsafe does (otherwise this proves nothing
+    # about the companion)
     monitor(failsafe_debounce_s=DEBOUNCE)
     home = take_off(copter, ALT)
     fly_out(copter, home, north_m=20)
@@ -96,9 +97,17 @@ def test_total_gps_loss_lands(copter, monitor):
     t = copter.wait_for(lambda t: not t.armed, 180, "landing and disarm")
 
     events = failsafe_events(copter, since=start)
-    print(f"\nGPS loss: LAND after {waited:.1f}s; events: {events}")
+    log = [e for e in copter.telemetry.events() if e.timestamp >= start]
+    companion_land = next((i for i, e in enumerate(log)
+                           if e.text == "no GPS fix, LAND commanded"), None)
+    fc_failsafe = next((i for i, e in enumerate(log)
+                        if e.text.startswith("FC:") and "EKF" in e.text
+                        and "ailsafe" in e.text), None)
+    print(f"\nGPS loss: LAND after {waited:.1f}s; events: {[e.text for e in log]}")
     assert any("GPS lost" in e for e in events)
     assert "RTL" not in modes, "must not try to fly home without a position fix"
+    assert companion_land is not None, "LAND came from ArduPilot, not the companion"
+    assert fc_failsafe is None or companion_land < fc_failsafe
     assert not t.armed
 
 

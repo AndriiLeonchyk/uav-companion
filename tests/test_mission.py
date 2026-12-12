@@ -84,3 +84,29 @@ def test_guard_detects_pilot_takeover():
     assert r._guard(flying()) is None
     assert "LOITER" in r._guard(flying(mode="LOITER"))
     assert r._guard(flying(armed=False)) == "vehicle disarmed"
+
+
+def test_mission_error_while_flying_hands_vehicle_back():
+    # e.g. a waypoint timeout: the copter must not keep hovering in GUIDED
+    v = ScriptedVehicle()
+    v.telemetry.snapshot = lambda: flying(mode="GUIDED")
+
+    def goto(*a, **kw):
+        raise TimeoutError("Timed out waiting for waypoint")
+    v.goto = goto
+    with pytest.raises(TimeoutError):
+        MissionRunner(v).run(Mission(10, [Waypoint(1, 2, 10)], "land"))
+    assert v.calls[-1] == ("rtl",)
+
+
+def test_mission_outside_fence_rejected_before_arming():
+    from companion.config import Config
+    from companion.geo import offset
+    v = ScriptedVehicle()
+    v.cfg = Config(fence_radius_m=50, fence_max_alt_m=30)
+    far = Waypoint(*offset(50.0, 30.0, 80, 0), 10)
+    with pytest.raises(ValueError, match="fence"):
+        MissionRunner(v).run(Mission(10, [far], "land"))
+    with pytest.raises(ValueError, match="altitude"):
+        MissionRunner(v).run(Mission(40, [], "land"))
+    assert ("arm",) not in v.calls

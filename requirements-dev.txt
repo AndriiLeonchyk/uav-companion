@@ -1,2 +1,4 @@
 -r requirements.txt
-pytest>=8.0
+pytest==9.2.0
+# Offline flight-log plots (python -m companion.plot); not needed on the Pi
+matplotlib==3.10.9

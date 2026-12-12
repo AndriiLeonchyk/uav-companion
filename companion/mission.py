@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from .geo import distance_m
+from .safety import secure_vehicle
 from .telemetry import Telemetry
 from .vehicle import MissionAborted, Vehicle
 
@@ -49,6 +51,20 @@ def load_mission(path: str | Path) -> Mission:
     return Mission(alt, wps, end)
 
 
+def check_fence(mission: Mission, home_lat: float, home_lon: float,
+                fence_radius_m: float, fence_max_alt_m: float) -> None:
+    """Reject a mission that would fly into the companion's own geofence."""
+    if fence_max_alt_m > 0:
+        alts = [mission.takeoff_alt] + [wp.alt for wp in mission.waypoints]
+        if max(alts) > fence_max_alt_m:
+            raise ValueError(f"mission altitude {max(alts):.0f} m > fence {fence_max_alt_m:.0f} m")
+    if fence_radius_m > 0:
+        for i, wp in enumerate(mission.waypoints):
+            d = distance_m(home_lat, home_lon, wp.lat, wp.lon)
+            if d > fence_radius_m:
+                raise ValueError(f"waypoint {i}: {d:.0f} m from home > fence {fence_radius_m:.0f} m")
+
+
 class MissionRunner:
     def __init__(self, vehicle: Vehicle):
         self.v = vehicle
@@ -67,7 +83,12 @@ class MissionRunner:
         ev = v.telemetry.add_event
         try:
             ev("info", f"Mission start: {len(mission.waypoints)} waypoints")
-            v.wait_for(lambda t: (t.gps_fix or 0) >= 3, 120, "GPS 3D fix")
+            t = v.wait_for(lambda t: (t.gps_fix or 0) >= 3 and t.lat is not None,
+                           120, "GPS 3D fix")
+            cfg = getattr(v, "cfg", None)
+            if cfg is not None:
+                # Home will be the arming point, i.e. here
+                check_fence(mission, t.lat, t.lon, cfg.fence_radius_m, cfg.fence_max_alt_m)
             v.set_mode("GUIDED")
             v.arm()
             v.takeoff(mission.takeoff_alt, guard=self._guard)
@@ -82,6 +103,12 @@ class MissionRunner:
             ev("info", "Mission complete")
             return True
         except MissionAborted as e:
+            # Pilot or failsafe owns the vehicle now: send nothing
             ev("warning", f"Mission aborted: {e}")
             log.warning("Mission aborted: %s", e)
             return False
+        except BaseException as e:
+            # Waypoint timeout, rejected command, SIGTERM...: never leave the
+            # copter holding a GUIDED target with nobody in charge
+            secure_vehicle(v, f"Mission failed ({type(e).__name__}: {e})")
+            raise

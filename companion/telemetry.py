@@ -13,6 +13,7 @@ from pymavlink import mavutil
 MAV_TYPE_GCS = 6
 MAV_TYPE_ONBOARD_CONTROLLER = 18
 MAV_MODE_FLAG_SAFETY_ARMED = 128
+MAV_COMP_ID_AUTOPILOT1 = 1
 
 
 @dataclass
@@ -36,7 +37,11 @@ class Telemetry:
     armed: bool = False
     home_lat: Optional[float] = None
     home_lon: Optional[float] = None
+    # Arrival time of the messages the failsafes depend on (0 = never received)
     last_heartbeat: float = 0.0
+    last_position: float = 0.0           # GLOBAL_POSITION_INT
+    last_gps: float = 0.0                # GPS_RAW_INT
+    last_battery: float = 0.0            # SYS_STATUS
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -53,8 +58,10 @@ class TelemetryStore:
     """Holds the latest vehicle state. Written by the MAVLink reader thread,
     read (as snapshots) by the safety monitor, logger and dashboard."""
 
-    def __init__(self, target_system: int = 1, max_events: int = 200):
+    def __init__(self, target_system: int = 1,
+                 target_component: int = MAV_COMP_ID_AUTOPILOT1, max_events: int = 200):
         self.target_system = target_system
+        self.target_component = target_component
         self._lock = threading.Lock()
         self._t = Telemetry()
         self._events: deque[Event] = deque(maxlen=max_events)
@@ -72,8 +79,20 @@ class TelemetryStore:
         with self._lock:
             return list(self._events)
 
+    def home_known(self) -> bool:
+        with self._lock:
+            return self._home_from_fc
+
+    def from_autopilot(self, msg) -> bool:
+        """Only the flight controller's own messages may feed the failsafes: not a
+        GCS, a gimbal, another companion or a second vehicle on a shared link."""
+        return (msg.get_srcSystem() == self.target_system
+                and msg.get_srcComponent() == self.target_component)
+
     def update(self, msg, now: Optional[float] = None) -> None:
-        """Apply one MAVLink message to the state. Unknown types are ignored."""
+        """Apply one MAVLink message from the autopilot. Others and unknown types are ignored."""
+        if not self.from_autopilot(msg):
+            return
         now = time.time() if now is None else now
         mtype = msg.get_type()
         handler = getattr(self, f"_on_{mtype.lower()}", None)
@@ -86,9 +105,7 @@ class TelemetryStore:
     # --- per-message handlers (called with the lock held) -----------------
 
     def _on_heartbeat(self, msg, now: float) -> None:
-        # Ignore heartbeats from GCSs, other companions, etc.
-        if msg.get_srcSystem() != self.target_system:
-            return
+        # Ignore heartbeats from GCSs and companions sharing the autopilot's ids
         if msg.type in (MAV_TYPE_GCS, MAV_TYPE_ONBOARD_CONTROLLER):
             return
         t = self._t
@@ -115,16 +132,19 @@ class TelemetryStore:
         t.heading = None if msg.hdg == 65535 else msg.hdg / 100.0
         t.vn = msg.vx / 100.0  # cm/s -> m/s
         t.ve = msg.vy / 100.0
+        t.last_position = now
 
     def _on_gps_raw_int(self, msg, now: float) -> None:
         self._t.gps_fix = msg.fix_type
         self._t.gps_sats = None if msg.satellites_visible == 255 else msg.satellites_visible
+        self._t.last_gps = now
 
     def _on_sys_status(self, msg, now: float) -> None:
         t = self._t
         t.battery_voltage = None if msg.voltage_battery == 65535 else msg.voltage_battery / 1000.0
         t.battery_current = None if msg.current_battery == -1 else msg.current_battery / 100.0
         t.battery_remaining = None if msg.battery_remaining == -1 else msg.battery_remaining
+        t.last_battery = now
 
     def _on_vfr_hud(self, msg, now: float) -> None:
         self._t.groundspeed = msg.groundspeed

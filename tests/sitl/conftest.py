@@ -6,7 +6,7 @@ Start SITL without MAVProxy (the test is the only client on the TCP port):
 
 then run:
 
-    UAV_SITL=tcp:127.0.0.1:5760 pytest -m sitl -v
+    UAV_SITL=tcp:127.0.0.1:5760 pytest tests/sitl -v
 
 Add UAV_DASHBOARD=8080 to watch the flights live at http://localhost:8080.
 

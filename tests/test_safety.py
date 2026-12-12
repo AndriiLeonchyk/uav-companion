@@ -203,3 +203,90 @@ def test_run_weak_gps_with_fix_still_returns_home(cfg):
     m = SafetyMonitor(cfg)
     assert _run_until(m, v, lambda: v.commands)
     assert v.commands == ["RTL"]
+
+
+# --- link loss / stale data --------------------------------------------------
+
+def test_lost_heartbeat_is_a_failsafe(cfg):
+    m = SafetyMonitor(cfg)
+    t = flying(last_heartbeat=100.0)
+    assert m.evaluate(t, 0, wall=102.0) is None
+    assert m.evaluate(t, 1, wall=104.0).startswith("link lost: no HEARTBEAT")
+
+
+def test_stale_gps_with_live_heartbeat_is_a_failsafe(cfg):
+    # GPS_RAW_INT stopped: its last values (fix=3, 12 sats) must not count as healthy
+    m = SafetyMonitor(cfg)
+    t = flying(last_heartbeat=110.0, last_gps=100.0)
+    assert "GPS_RAW_INT" in m.evaluate(t, 0, wall=110.0)
+
+
+def test_message_never_received_is_not_stale(cfg):
+    m = SafetyMonitor(cfg)
+    assert m.stale_messages(flying(last_heartbeat=99.0), wall=100.0) == []
+
+
+# --- once per condition, retries, warnings -----------------------------------
+
+def test_other_condition_still_fires_after_pilot_takeover(cfg):
+    m = SafetyMonitor(cfg)
+    cfg.fence_radius_m = 30
+    lat, lon = offset(50.0, 30.0, 40, 0)
+    out = flying(lat=lat, lon=lon)
+    m.evaluate(out, 0)
+    assert "geofence" in m.evaluate(out, 1)
+    m.fired.add(m.last_key)
+    # Pilot flies back by hand from outside the fence: no fighting over the fence
+    assert m.evaluate(out, 10) is None
+    # ... but a low battery is a new reason and must still act
+    low = flying(lat=lat, lon=lon, battery_remaining=5)
+    m.evaluate(low, 11)
+    assert "battery" in m.evaluate(low, 13)
+
+
+def test_run_retries_when_rtl_and_land_both_fail(cfg):
+    cfg.failsafe_debounce_s = 0.0
+    v = FakeVehicle(flying(battery_remaining=5), rtl_fails=True)
+    fails = {"n": 2}
+
+    def land(wait=True):
+        v.commands.append("LAND")
+        if fails["n"]:
+            fails["n"] -= 1
+            raise RuntimeError("LAND rejected")
+    v.land = land
+    m = SafetyMonitor(cfg)
+    assert _run_until(m, v, lambda: v.commands.count("LAND") >= 3)
+    assert any("FAILSAFE" in e.text for e in v.telemetry.events())
+
+
+def test_run_uses_configured_min_fix_for_land_decision(cfg):
+    cfg.failsafe_debounce_s = 0.0
+    cfg.gps_min_fix = 4  # require RTK-ish fix: plain 3D counts as "no usable fix"
+    v = FakeVehicle(flying(gps_fix=3))
+    assert _run_until(SafetyMonitor(cfg), v, lambda: v.commands)
+    assert v.commands == ["LAND"]
+
+
+def test_run_survives_unexpected_errors(cfg):
+    cfg.failsafe_debounce_s = 0.0
+    v = FakeVehicle(flying(battery_remaining=5))
+    good = v.telemetry.snapshot
+    calls = {"n": 0}
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise ValueError("corrupt telemetry")
+        return good()
+    v.telemetry.snapshot = flaky
+    assert _run_until(SafetyMonitor(cfg), v, lambda: v.commands)
+
+
+def test_warns_when_battery_or_fence_cannot_work(cfg):
+    cfg.fence_radius_m = 100
+    m = SafetyMonitor(cfg)
+    keys = [k for k, _ in m.warnings(flying(battery_remaining=None, home_lat=None), True)]
+    assert keys == ["no-battery", "no-home"]
+    cfg.battery_rtl_voltage = 14.0
+    assert [k for k, _ in m.warnings(flying(battery_remaining=None), False)] == ["home-fallback"]
