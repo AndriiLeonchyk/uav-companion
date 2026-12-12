@@ -10,6 +10,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
 
 def _num(v: str):
@@ -54,6 +55,7 @@ def plot(path: str | Path, out: str | Path | None = None) -> Path:
     ax[1, 1].set(title="Track", xlabel="lon", ylabel="lat")
     ax[1, 1].set_aspect("equal", adjustable="datalim")
     ax[1, 1].ticklabel_format(useOffset=False, style="plain")  # show real coordinates
+    ax[1, 1].xaxis.set_major_locator(MaxNLocator(4))  # long lon labels would overlap
 
     # Mark flight mode changes on the time plots
     prev = None

@@ -22,6 +22,8 @@ def test_load_mission_defaults(tmp_path):
     {"takeoff_alt": -1},
     {"end": "crash"},
     {"waypoints": [{"lat": 95, "lon": 30}]},
+    {"waypoints": [{"lat": 50, "lon": 30, "alt": 0}]},   # would fly into the ground
+    {"waypoints": [{"lat": 50, "lon": 30, "alt": -5}]},
 ])
 def test_load_mission_rejects_bad_input(tmp_path, data):
     p = tmp_path / "m.json"

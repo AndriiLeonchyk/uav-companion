@@ -1,0 +1,29 @@
+# systemd unit for running the companion on a Raspberry Pi.
+#
+#   sudo cp deploy/uav-companion.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now uav-companion
+#   journalctl -u uav-companion -f
+#
+# Adjust User, paths and the serial port to your setup.
+
+[Unit]
+Description=UAV companion computer (MAVLink failsafes, logging, dashboard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=dialout
+WorkingDirectory=/home/pi/uav-companion
+ExecStart=/home/pi/uav-companion/.venv/bin/python -m companion \
+    --connect /dev/serial0,921600 --fence-radius 150 --fence-alt 60
+# The service handles SIGTERM: stops its threads, closes the flight log and the link
+KillSignal=SIGTERM
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

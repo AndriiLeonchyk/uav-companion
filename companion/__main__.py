@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import threading
 
 from .config import Config
@@ -29,8 +30,16 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def _exit_on_sigterm(signum, frame) -> None:
+    # systemd stops services with SIGTERM: unwind like Ctrl+C so the finally
+    # block closes the flight log and the MAVLink link. No logging or other I/O
+    # here: the handler can interrupt a write in progress (reentrant stderr).
+    raise SystemExit(0)
+
+
 def main() -> None:
     a = parse_args()
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
@@ -68,9 +77,14 @@ def main() -> None:
                 logging.exception("Mission failed")
                 vehicle.telemetry.add_event("critical", "Mission failed, see log")
         logging.info("Running; Ctrl+C to exit")
-        stop.wait()
+        # Wake up regularly: Python runs signal handlers only in the main thread,
+        # and a signal delivered to another thread would not interrupt a bare wait()
+        while not stop.wait(0.5):
+            pass
     except KeyboardInterrupt:
         pass
+    except SystemExit:
+        logging.info("SIGTERM received, shutting down")
     finally:
         stop.set()
         for w in workers:

@@ -42,7 +42,10 @@ def load_mission(path: str | Path) -> Mission:
         lat, lon = float(wp["lat"]), float(wp["lon"])
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError(f"waypoint {i}: coordinates out of range")
-        wps.append(Waypoint(lat, lon, float(wp.get("alt", alt))))
+        wp_alt = float(wp.get("alt", alt))
+        if wp_alt <= 0:
+            raise ValueError(f"waypoint {i}: alt must be positive (relative to home)")
+        wps.append(Waypoint(lat, lon, wp_alt))
     return Mission(alt, wps, end)
 
 
